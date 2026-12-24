@@ -2,6 +2,11 @@
 
 ![Agent Memory Steroid](assets/hero.svg)
 
+**See what your agent actually retrieves — chunk by chunk.**
+
+> Proof: local chunking, TF-IDF indexing and search in the browser, so retrieval choices are visible instead of buried in a framework.
+> **Try it: open `index.html`, paste a document, query it.**
+
 ## Problem
 RAG quality lives or dies on chunking and retrieval, but those choices are usually buried inside a framework where you cannot see what the model actually receives.
 
