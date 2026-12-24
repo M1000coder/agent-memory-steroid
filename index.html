@@ -1,0 +1,97 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent Memory Steroid</title><meta name="description" content="Chunk documents, build a TF-IDF index in your browser, and inspect exactly which chunks a retrieval step would hand to your agent."><style>:root{--a:#8ab6ff;--g:rgba(138,182,255,.35)}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0b1020;color:#eef2ff;line-height:1.5}
+a{color:var(--a)}:focus-visible{outline:3px solid var(--a);outline-offset:2px;border-radius:6px}
+.skip{position:absolute;left:-999px}.skip:focus{left:12px;top:12px;background:#fff;color:#111;padding:8px;z-index:9}
+header{padding:42px 20px 26px;background:radial-gradient(800px 340px at 15% 0%,var(--g),transparent),linear-gradient(135deg,#111936,#0b1020)}
+.wrap{max-width:1080px;margin:auto;padding:0 18px}h1{font-size:clamp(2rem,6vw,3.6rem);line-height:1.02;margin:.2em 0}h2{margin-top:0}
+.badge{display:inline-block;border:1px solid var(--a);color:var(--a);border-radius:999px;padding:4px 12px;font-weight:700;font-size:.85rem}
+.lede{max-width:720px;color:#c7d0f2;font-size:1.08rem}main{padding:24px 0 50px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.card{background:#151d38;border:1px solid #2a3766;border-radius:18px;padding:18px;box-shadow:0 12px 30px rgba(0,0,0,.25)}
+label{display:block;font-weight:650;margin:12px 0 5px}input,select,textarea{width:100%;padding:11px;border-radius:10px;border:1px solid #3a4a86;background:#0d1430;color:#fff;font:inherit}
+textarea{min-height:92px}button{background:var(--a);color:#08101f;border:0;border-radius:11px;padding:11px 16px;font-weight:800;cursor:pointer;margin:6px 6px 6px 0}
+button.secondary{background:#24315e;color:#fff}button.danger{background:#5b2333;color:#ffd7de}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}.stat{background:#0d1430;border-radius:14px;padding:14px}.stat b{font-size:1.7rem;display:block}
+.bar{height:10px;background:#26325f;border-radius:99px;overflow:hidden}.bar i{display:block;height:100%;background:var(--a)}
+table{width:100%;border-collapse:collapse;overflow-wrap:anywhere}th,td{padding:9px;border-bottom:1px solid #2a3766;text-align:left;vertical-align:top}
+.pill{display:inline-block;padding:2px 9px;border-radius:99px;background:#24315e;font-size:.82rem;font-weight:700}.pass{color:#5eeaa0}.fail{color:#ff8fa3}.warn{color:#ffd166}
+.muted{color:#aebadd}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}mark{background:#ffe58a;color:#111;padding:0 2px}
+footer{padding:26px 18px;color:#93a2cf;border-top:1px solid #22305e}@media(max-width:560px){header{padding-top:28px}.card{padding:15px}button{width:100%;margin-right:0}th:nth-child(3),td:nth-child(3){display:none}}
+</style></head>
+<body><a class="skip" href="#main">Skip to app</a><header><div class="wrap"><span class="badge">MEMORY / RAG SANDBOX</span><h1>Agent Memory Steroid</h1><p class="lede">Chunk documents, build a TF-IDF index in your browser, and inspect exactly which chunks a retrieval step would hand to your agent.</p>
+<p class="muted">Local-first · single file · no account · no network calls · your data stays in this browser.</p></div></header>
+<main id="main" class="wrap">
+<div class="grid"><section class="card" aria-labelledby="add-h"><h2 id="add-h">Add a document</h2><form id="docForm">
+<label for="title">Title</label><input id="title" required placeholder="Support handbook">
+<label for="text">Text</label><textarea id="text" required style="min-height:150px" placeholder="Paste notes, docs, FAQs…"></textarea>
+<button type="submit">Add &amp; index</button><button type="button" class="secondary" id="sampleBtn">Load samples</button></form>
+<label for="chunkSize">Chunk size (characters)</label><input id="chunkSize" type="number" min="50" max="5000" step="50" value="500">
+<label for="overlap">Overlap (characters)</label><input id="overlap" type="number" min="0" max="1000" step="10" value="80">
+<p class="muted" id="indexStats" aria-live="polite"></p></section>
+<section class="card" aria-labelledby="search-h"><h2 id="search-h">Search memory</h2>
+<label for="query">Query</label><input id="query" placeholder="How long is the refund window?">
+<label for="topk">Results (top k)</label><input id="topk" type="number" min="1" max="20" value="5">
+<button type="button" id="searchBtn">Search chunks</button>
+<div id="results" aria-live="polite"><p class="muted">Results show the exact chunks a RAG prompt would receive, ranked by TF-IDF cosine similarity.</p></div></section></div>
+<section class="card" style="margin-top:16px" aria-labelledby="docs-h"><h2 id="docs-h">Documents</h2><div id="docList"></div></section>
+
+<section class="card" style="margin-top:16px" aria-labelledby="io-h"><h2 id="io-h">Import / export</h2>
+<p class="muted">Export downloads a JSON backup. Import replaces current local data after validation.</p>
+<div class="row"><button type="button" id="exportBtn">Export JSON</button>
+<label for="importFile" style="margin:0">Import JSON file</label><input id="importFile" type="file" accept="application/json,.json" style="max-width:320px">
+<button type="button" class="danger" id="clearBtn">Clear local data</button></div>
+<p id="ioMsg" role="status" aria-live="polite"></p></section></main><footer><div class="wrap">Free and open source. Heuristic local tool — verify important decisions with real evaluations and provider documentation.</div></footer>
+<script id="engine">
+const MemoryEngine=(()=>{
+const STOP=new Set('the a an and or of to in is are for on with as by at from this that it be'.split(' '));
+const tokenize=s=>(String(s||'').toLowerCase().match(/[a-z0-9à-ÿ]+/g)||[]).filter(t=>!STOP.has(t)&&t.length>1);
+function chunkText(text,size=500,overlap=80){const s=String(text||'').trim();if(!s)return[];
+ size=Math.max(50,+size||500);overlap=Math.min(Math.max(0,+overlap||0),size-1);
+ const chunks=[];let i=0;while(i<s.length){let end=Math.min(s.length,i+size);
+  if(end<s.length){const cut=Math.max(s.lastIndexOf('. ',end),s.lastIndexOf('\n',end),s.lastIndexOf(' ',end));if(cut>i+size*0.5)end=cut+1}
+  const piece=s.slice(i,end).trim();if(piece)chunks.push(piece);if(end>=s.length)break;i=Math.max(i+1,end-overlap)}return chunks}
+function buildIndex(docs,size,overlap){const chunks=[];
+ docs.forEach(d=>chunkText(d.text,size,overlap).forEach((text,i)=>chunks.push({doc:d.title,index:i,text,tokens:tokenize(text)})));
+ const df={};chunks.forEach(c=>[...new Set(c.tokens)].forEach(t=>df[t]=(df[t]||0)+1));
+ const idf=t=>Math.log(1+chunks.length/(1+(df[t]||0)))+0.1;
+ chunks.forEach(c=>{c.vector={};c.tokens.forEach(t=>c.vector[t]=(c.vector[t]||0)+1);
+  Object.keys(c.vector).forEach(t=>c.vector[t]=(c.vector[t]/Math.max(1,c.tokens.length))*idf(t));
+  c.norm=Math.sqrt(Object.values(c.vector).reduce((s,v)=>s+v*v,0))||1});
+ return {chunks,idf,docCount:docs.length}}
+function search(index,query,k=5){const q=tokenize(query);if(!q.length||!index.chunks.length)return[];
+ const qv={};q.forEach(t=>qv[t]=(qv[t]||0)+index.idf(t));
+ const qn=Math.sqrt(Object.values(qv).reduce((s,v)=>s+v*v,0))||1;
+ return index.chunks.map(c=>{let dot=0;Object.keys(qv).forEach(t=>dot+=qv[t]*(c.vector[t]||0));
+  return {doc:c.doc,index:c.index,text:c.text,score:Math.round(1000*dot/(qn*c.norm))/1000}})
+  .filter(r=>r.score>0).sort((a,b)=>b.score-a.score).slice(0,Math.max(1,+k||5))}
+return {tokenize,chunkText,buildIndex,search}})();
+if(typeof module!=='undefined')module.exports=MemoryEngine;
+</script><script>
+const $=id=>document.getElementById(id), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function download(name,data){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500)}
+
+let state=JSON.parse(localStorage.getItem('agent-memory-steroid')||'{"docs":[]}');
+const samples=[{title:'Refund policy',text:'Customers can request a refund within 30 days of purchase. Refunds go back to the original payment method within five business days. Digital downloads are refundable only if they were never opened.'},
+{title:'Shipping guide',text:'Standard shipping takes three to five business days. Express shipping arrives the next business day for orders placed before noon. International shipping is available to most countries with duties calculated at checkout.'},
+{title:'Account security',text:'Enable two-factor authentication to protect your account. Never share your password with support staff. Sessions expire after thirty days of inactivity.'}];
+function save(){localStorage.setItem('agent-memory-steroid',JSON.stringify(state))}
+function index(){return MemoryEngine.buildIndex(state.docs,+$('chunkSize').value,+$('overlap').value)}
+function render(){const ix=index();
+ $('indexStats').textContent=state.docs.length+' documents · '+ix.chunks.length+' chunks indexed locally.';
+ $('docList').innerHTML=state.docs.length?state.docs.map((d,i)=>`<p><strong>${esc(d.title)}</strong> <span class="muted">${d.text.length} chars · ${MemoryEngine.chunkText(d.text,+$('chunkSize').value,+$('overlap').value).length} chunks</span>
+ <button type="button" class="danger" data-del="${i}" aria-label="Delete ${esc(d.title)}">Delete</button></p>`).join(''):'<p class="muted">No documents yet.</p>';
+ document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{state.docs.splice(+b.dataset.del,1);save();render()})}
+function highlight(text,query){let out=esc(text);MemoryEngine.tokenize(query).forEach(t=>{out=out.replace(new RegExp('('+t+')','gi'),'<mark>$1</mark>')});return out}
+function doSearch(){const q=$('query').value;const hits=MemoryEngine.search(index(),q,+$('topk').value);
+ $('results').innerHTML=hits.length?hits.map(h=>`<article class="stat" style="margin:10px 0"><strong>${esc(h.doc)}</strong> <span class="pill">chunk ${h.index+1}</span>
+ <span class="pill">score ${h.score}</span><div class="bar" aria-hidden="true"><i style="width:${Math.round(h.score*100)}%"></i></div><p>${highlight(h.text,q)}</p></article>`).join('')
+ :'<p class="warn">No chunk matched. Try different words — this is keyword TF-IDF, not semantic search.</p>'}
+$('docForm').onsubmit=e=>{e.preventDefault();state.docs.push({title:$('title').value,text:$('text').value});save();render();e.target.reset()};
+$('sampleBtn').onclick=()=>{state.docs=[...state.docs,...samples];save();render()};
+$('searchBtn').onclick=doSearch;$('query').addEventListener('keydown',e=>{if(e.key==='Enter')doSearch()});
+['chunkSize','overlap'].forEach(id=>$(id).addEventListener('input',render));
+$('exportBtn').onclick=()=>download('agent-memory-export.json',state);
+$('importFile').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!Array.isArray(d.docs))throw 0;state=d;save();render();$('ioMsg').textContent='Imported '+d.docs.length+' documents.'}catch{$('ioMsg').textContent='Import failed: expected JSON with a docs array.'}};
+$('clearBtn').onclick=()=>{if(confirm('Clear all local documents?')){state={docs:[]};save();render();$('results').innerHTML=''}};
+render();
+</script></body></html>
